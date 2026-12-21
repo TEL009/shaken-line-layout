@@ -79,18 +79,27 @@ function Fold({ title, summary, children }) {
     </details>
   );
 }
-function NumField({ label, value, onChange, step = 10, min, max, unit = 'mm', hint }) {
+function NumField({ label, value, onChange, step = 10, min, max, unit = 'mm', hint, stepper }) {
+  const bump = d => onChange(Math.max(min ?? -Infinity, Math.min(max ?? Infinity, (Number(value) || 0) + d)));
   return (
     <label className="block">
       <div className="flex justify-between text-xs text-gray-600 mb-1"><span>{label}</span>{hint && <span className="text-gray-400">{hint}</span>}</div>
       <div className="flex items-center gap-1">
+        {stepper && <button type="button" onClick={e => { e.preventDefault(); bump(-stepper); }} className="shrink-0 h-9 w-9 rounded-lg border border-gray-300 text-gray-600 text-lg leading-none active:bg-gray-100">−</button>}
         <input type="number" className="w-full rounded border border-gray-300 px-2 py-1.5 text-base md:text-sm text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-200"
           value={value} step={step} min={min} max={max}
           onChange={e => onChange(e.target.value === '' ? 0 : Number(e.target.value))} />
+        {stepper && <button type="button" onClick={e => { e.preventDefault(); bump(stepper); }} className="shrink-0 h-9 w-9 rounded-lg border border-gray-300 text-gray-600 text-lg leading-none active:bg-gray-100">＋</button>}
         <span className="text-xs text-gray-400 w-7">{unit}</span>
       </div>
     </label>
   );
+}
+function useViewport() {
+  const get = () => ({ w: window.innerWidth, h: window.innerHeight });
+  const [vp, setVp] = useState(get);
+  useEffect(() => { const f = () => setVp(get()); window.addEventListener('resize', f); window.addEventListener('orientationchange', f); return () => { window.removeEventListener('resize', f); window.removeEventListener('orientationchange', f); }; }, []);
+  return vp;
 }
 function SliderField({ label, value, onChange, min, max, step, unit = 'mm' }) {
   return (
@@ -140,11 +149,21 @@ function Dim({ x1, x2, y, label, fs, color = '#374151', ext1, ext2 }) {
   );
 }
 
+// 縦置き表示（スマホ縦向き）：図面全体を -90°回転し、文字だけ正立させる
+const VCtx = React.createContext(false);
+function T({ x, y, vx, vy, va = 'end', textAnchor, children, ...rest }) {
+  const V = React.useContext(VCtx);
+  if (!V) return <text x={x} y={y} textAnchor={textAnchor} {...rest}>{children}</text>;
+  const X = vx !== undefined ? vx : x, Y = vy !== undefined ? vy : y;
+  return <text x={X} y={Y} transform={`rotate(90 ${X} ${Y})`} textAnchor={va} dominantBaseline="middle" {...rest}>{children}</text>;
+}
+
 function isExempt(q, rules) {
   return q.kind === 'lift' || q.id === 'FF' || (q.id === 'SS' && rules.ssAllow);
 }
 
-function PlanSVG({ an, r, cfg, timing, veh, uid }) {
+function PlanSVG({ an, r, cfg, timing, veh, uid, vertical }) {
+  const V = !!vertical;
   const { rules, defs } = an;
   const W = cfg.W, D = cfg.D;
   const cy = W / 2;
@@ -185,7 +204,8 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
   const tireL = veh && veh.wb >= 3500 ? 900 : 700;
 
   return (
-    <svg viewBox={`${x0} ${yTop} ${vw} ${yBot - yTop}`} className="w-full h-auto bg-white" style={{ fontFamily: 'system-ui, sans-serif' }}>
+    <VCtx.Provider value={V}>
+    <svg viewBox={V ? `${yTop - fs * 6} ${-x1} ${yBot - yTop + fs * 9} ${vw}` : `${x0} ${yTop} ${vw} ${yBot - yTop}`} className="w-full h-auto bg-white block" style={{ fontFamily: 'system-ui, sans-serif' }}>
       <defs>
         <pattern id={`hatch-${uid}`} patternUnits="userSpaceOnUse" width={fs * 0.9} height={fs * 0.9} patternTransform="rotate(45)">
           <line x1="0" y1="0" x2="0" y2={fs * 0.9} stroke="#f59e0b" strokeWidth={fs * 0.12} />
@@ -194,12 +214,13 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
           <line x1="0" y1="0" x2="0" y2={fs * 1.4} stroke="#e5e7eb" strokeWidth={fs * 0.08} />
         </pattern>
       </defs>
+      <g transform={V ? 'rotate(-90)' : undefined}>
 
       {/* 延長許容範囲（外構） */}
       {cfg.maxExt > 0 && extMaxes.map((m, i) => (
         <g key={'em' + i}>
           <rect x={m[0]} y={0} width={m[1] - m[0]} height={W} fill={`url(#ground-${uid})`} stroke="#9ca3af" {...sw(1)} strokeDasharray="6 4" />
-          <text x={(m[0] + m[1]) / 2} y={W + fs * 1.1} fontSize={fs * 0.8} textAnchor="middle" fill="#9ca3af">延長許容 {fmtM(cfg.maxExt, 1)}m{cfg.mode !== 'piston' ? '（両側合計）' : ''}</text>
+          <T x={(m[0] + m[1]) / 2} y={W + fs * 1.1} va="start" fontSize={fs * 0.8} textAnchor="middle" fill="#9ca3af">延長許容 {fmtM(cfg.maxExt, 1)}m{cfg.mode !== 'piston' ? '（両側合計）' : ''}</T>
         </g>
       ))}
       {extAreas.map((a, i) => (
@@ -216,8 +237,8 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
         : <line x1={D} y1={W * 0.1} x2={D} y2={W * 0.9} stroke="#f9fafb" {...sw(3)} />}
       <line x1={0} y1={W * 0.1} x2={0} y2={W * 0.9} stroke="#f9fafb" {...sw(3)} />
       <line x1={x0 + pad * 0.3} y1={cy} x2={x1 - pad * 0.3} y2={cy} stroke="#9ca3af" {...sw(0.8)} strokeDasharray="10 4 2 4" />
-      <text x={fs * 0.4} y={fs * 1.2} fontSize={fs * 0.85} fill="#6b7280">入口 →</text>
-      <text x={D - fs * 0.6} y={fs * 1.2} fontSize={fs * 0.85} fill="#6b7280" textAnchor="end">{cfg.mode === 'piston' ? '奥壁' : '出口 →'}</text>
+      <T x={fs * 0.4} y={fs * 1.2} vx={fs * 1.0} va="start" fontSize={fs * 0.85} fill="#6b7280">{V ? '↑ 入口' : '入口 →'}</T>
+      <T x={D - fs * 0.6} y={fs * 1.2} vx={D - fs * 1.0} va="start" fontSize={fs * 0.85} fill="#6b7280" textAnchor="end">{cfg.mode === 'piston' ? '奥壁' : (V ? '↑ 出口' : '出口 →')}</T>
 
       {/* バッファゾーン */}
       {r.eqs.map(q => {
@@ -239,8 +260,8 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
             <line x1={eqCenter(q) - fs * 0.3} y1={cy - q.width / 2 - fs * 0.35} x2={eqCenter(q) + fs * 0.3} y2={cy - q.width / 2 - fs * 0.35} stroke={st.stroke} {...sw(1.2)} />
             <rect x={q.s} y={cy - q.width / 2} width={q.length} height={q.width} fill={st.fill} stroke={over ? '#dc2626' : st.stroke} {...sw(over ? 2.5 : 1.5)} />
             {q.id === 'HL' && <line x1={q.s} y1={cy - q.width / 2} x2={q.s} y2={cy + q.width / 2} stroke={st.stroke} {...sw(3)} />}
-            <text x={q.s + q.length / 2} y={cy - q.width / 2 - fs * 0.45} fontSize={fs * 0.95} fontWeight="700" textAnchor="middle" fill={st.stroke}>{eqLabel(q.id, defs)}</text>
-            {isExempt(q, rules) && <text x={q.s + q.length / 2} y={cy + q.width / 2 + fs * 0.95} fontSize={fs * 0.7} textAnchor="middle" fill={st.stroke}>乗入可</text>}
+            <T x={q.s + q.length / 2} y={cy - q.width / 2 - fs * 0.45} vy={cy} va="middle" fontSize={fs * 0.95} fontWeight="700" textAnchor="middle" fill={st.stroke}>{eqLabel(q.id, defs)}</T>
+            {isExempt(q, rules) && <T x={q.s + q.length / 2} y={cy + q.width / 2 + fs * 0.95} vy={cy + q.width / 2 + fs * 0.4} va="start" fontSize={fs * 0.7} textAnchor="middle" fill={st.stroke}>乗入可</T>}
           </g>
         );
       })}
@@ -257,7 +278,7 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
           return (
             <g key={'band' + w}>
               <rect x={lo - 120} y={cy - vehW / 2 - fs * 0.3} width={hi - lo + 240} height={vehW + fs * 0.6} fill={col} opacity="0.12" stroke={col} {...sw(1)} strokeDasharray="5 3" />
-              <text x={(lo + hi) / 2} y={cy + vehW / 2 + fs * 0.75} fontSize={fs * 0.62} textAnchor="middle" fill={col}>{w === 'fw' ? '前輪' : '後輪'}の全車レンジ {Math.round(hi - lo).toLocaleString()}</text>
+              <T x={(lo + hi) / 2} y={cy + vehW / 2 + fs * 0.75} vy={cy + vehW / 2 + fs * 0.4} va="start" fontSize={fs * 0.62} textAnchor="middle" fill={col}>{w === 'fw' ? '前輪' : '後輪'}の全車レンジ {Math.round(hi - lo).toLocaleString()}</T>
             </g>
           );
         });
@@ -277,16 +298,16 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
               <g key={w}>
                 {[-1, 1].map(sg => <rect key={sg} x={x - tireL / 2} y={cy + sg * track / 2 - 130} width={tireL} height={260} rx="60" fill={col} />)}
                 <line x1={x} y1={cy - vehW / 2 - fs * 0.4} x2={x} y2={yEqBot + fs * 0.2} stroke={col} {...sw(1.2)} strokeDasharray="3 2" />
-                <text x={x} y={cy - vehW / 2 - fs * 0.7} fontSize={fs * 0.8} textAnchor="middle" fill={col} fontWeight="700">
+                <T x={x} y={cy - vehW / 2 - fs * 0.7} vy={cy - vehW / 2 - fs * 0.3} va="end" fontSize={fs * 0.8} textAnchor="middle" fill={col} fontWeight="700">
                   {w === 'fw' ? '前輪' : '後輪'}{refOnly ? '(参考)' : measured ? (tm.exitOnly ? '(SS通過)' : '(測定)') : (wheelBad(w) ? '✕干渉' : '○')}
-                </text>
+                </T>
               </g>
             );
           })}
           {tm.key === 'LIFT' && (
             <g>
               <line x1={tm.center} y1={cy - vehW / 2 - fs * 0.2} x2={tm.center} y2={cy + vehW / 2 + fs * 0.2} stroke="#7c3aed" {...sw(1.5)} strokeDasharray="8 3 2 3" />
-              <text x={tm.center} y={cy + fs * 0.3} fontSize={fs * 0.75} textAnchor="middle" fill="#7c3aed" fontWeight="700">リフト中心</text>
+              <T x={tm.center} y={cy + fs * 0.3} vy={cy + vehW / 2 - fs * 0.2} va="end" fontSize={fs * 0.75} textAnchor="middle" fill="#7c3aed" fontWeight="700">リフト中心</T>
             </g>
           )}
           {tm.key === 'HL' && (() => {
@@ -302,9 +323,9 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
             return (
               <g>
                 {fc > 0 && <Dim x1={tm.tip} x2={D} y={yC} fs={fs * 0.7} color={fCol} label={`${Math.round(fc)}`} />}
-                {fc <= 0 && <text x={tm.tip} y={yC} fontSize={fs * 0.7} fill={fCol} textAnchor="end">先端 {Math.round(-fc)} 超過</text>}
+                {fc <= 0 && <T x={tm.tip} y={yC} va="end" fontSize={fs * 0.7} fill={fCol} textAnchor="end">先端 {Math.round(-fc)} 超過</T>}
                 {rc > 0 && <Dim x1={0} x2={tm.tail} y={yC} fs={fs * 0.7} color={rCol} label={`${Math.round(rc)}`} />}
-                {rc <= 0 && <text x={tm.tail} y={yC} fontSize={fs * 0.7} fill={rCol}>後端 {Math.round(-rc)} はみ出し</text>}
+                {rc <= 0 && <T x={tm.tail} y={yC} va="end" fontSize={fs * 0.7} fill={rCol}>後端 {Math.round(-rc)} はみ出し</T>}
               </g>
             );
           })()}
@@ -327,7 +348,7 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
             <line x1={q.s} y1={cy} x2={q.s} y2={yC + fs * 0.3} stroke="#0284c7" {...sw(0.8)} />
             <line x1={p.e - fs * 1.2} y1={yC} x2={q.s + fs * 1.2} y2={yC} stroke="#0284c7" {...sw(1)} />
             <path d={`M ${p.e - fs * 0.6} ${yC - fs * 0.25} L ${p.e} ${yC} L ${p.e - fs * 0.6} ${yC + fs * 0.25} M ${q.s + fs * 0.6} ${yC - fs * 0.25} L ${q.s} ${yC} L ${q.s + fs * 0.6} ${yC + fs * 0.25}`} fill="none" stroke="#0284c7" {...sw(1)} />
-            <text x={q.s + fs * 1.4} y={yC + fs * 0.3} fontSize={fs * 0.8} fontWeight="700" fill="#0284c7">{g}（SS–BS離隔）</text>
+            <T x={q.s + fs * 1.4} y={yC + fs * 0.3} vx={(p.e + q.s) / 2} vy={yC + fs * 0.4} va="start" fontSize={fs * 0.8} fontWeight="700" fill="#0284c7">{g}{V ? '' : '（SS–BS離隔）'}</T>
           </g>
         );
       })}
@@ -358,7 +379,7 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
         return (
           <g>
             <Dim x1={hc} x2={D} y={yH} fs={fs * 0.72} color={col} ext1={cy} />
-            <text x={D - fs * 0.35} y={yH - fs * 0.35} fontSize={fs * 0.72} textAnchor="end" fill={col}>HL芯〜奥壁 {d.toLocaleString()}</text>
+            <T x={D - fs * 0.35} y={yH - fs * 0.35} va="end" fontSize={fs * 0.72} textAnchor="end" fill={col}>HL芯〜奥壁 {d.toLocaleString()}</T>
           </g>
         );
       })()}
@@ -372,15 +393,89 @@ function PlanSVG({ an, r, cfg, timing, veh, uid }) {
         const lab = isHlWall ? `HL芯〜奥壁 ${sg.len.toLocaleString()}` : (sg.len >= fs * 2.6 ? sg.len.toLocaleString() : '');
         return <Dim key={'c' + i} x1={sg.a} x2={sg.b} y={yEqBot + fs * 1.9} fs={fs * 0.65} color={col} label={lab} />;
       })}
-      <text x={Math.min(0, r.near)} y={yEqBot + fs * 1.9 + fs * 0.85} fontSize={fs * 0.55} fill="#9ca3af">{dimStyle === 'center' ? '主寸法：芯々（CAD基準）' : '主寸法：縁間（施工・ピット確認）'}</text>
+      <T x={Math.min(0, r.near)} y={yEqBot + fs * 1.9 + fs * 0.85} vx={Math.min(0, r.near) - fs * 1.2} vy={yEqBot + fs * 1.2} va="start" fontSize={fs * 0.55} fill="#9ca3af">{dimStyle === 'center' ? '主寸法：芯々（CAD基準）' : '主寸法：縁間（施工・ピット確認）'}</T>
       <Dim x1={r.near} x2={r.far} y={yEqBot + fs * 4.0} fs={fs * 0.85} color="#111827" label={`必要水平範囲 ${Math.round(r.total).toLocaleString()}`} ext1={yEqBot} ext2={yEqBot} />
       {extAreas.map((a, i) => <Dim key={'ed' + i} x1={a[0]} x2={a[1]} y={yEqBot + fs * 6.3} fs={fs * 0.85} color="#b45309" label={`土間延長 +${Math.round(a[1] - a[0]).toLocaleString()}`} />)}
+      </g>
     </svg>
+    </VCtx.Provider>
   );
 }
 
-// ---------- 配置案カード ----------
-function PlanCard({ pick, an, cfg, rank, loadIssues, onApply, royalR }) {
+// ---------- 配置案：選択チップ ----------
+const TIER_BAR = ['bg-emerald-600', 'bg-emerald-400', 'bg-amber-400', 'bg-orange-400', 'bg-red-400', 'bg-red-600'];
+function shortTag(t) {
+  return t.replace('・変則案', '').replace('最小延長・省スペース案', '最小延長').replace('案', '').replace('現場定石（王道）', '現場定石').replace('（参考・NG）', '（NG）');
+}
+function PlanPicker({ picks, selKey, onSelect, an, isOk }) {
+  return (
+    <div className="-mx-3 sm:mx-0 overflow-x-auto overscroll-x-contain snap-x snap-mandatory">
+      <div className="flex gap-2 px-3 sm:px-0 pb-1">
+        {picks.map(p => {
+          const r = p.r, sel = p.r.key === selKey, ok = isOk(r), rank = an.results.indexOf(r) + 1;
+          return (
+            <button key={r.key} onClick={() => onSelect(r.key)}
+              className={`snap-start shrink-0 w-[150px] text-left rounded-xl border bg-white overflow-hidden transition ${sel ? 'border-gray-900 ring-2 ring-gray-900' : 'border-gray-200 hover:border-gray-400'}`}>
+              <div className={`h-1.5 ${an.reverse ? 'bg-gray-800' : TIER_BAR[r.boxTier] || 'bg-gray-300'}`} />
+              <div className="px-2.5 py-2 space-y-1.5">
+                <div className="flex items-center gap-1 text-[11px]">
+                  <span className="text-gray-400 tabular-nums">#{rank}</span>
+                  <span className="font-semibold text-gray-700 truncate">{shortTag(an.reverse && p.tags[0] === '最小延長・省スペース案' ? '最小建屋' : p.tags[0])}</span>
+                </div>
+                <div className="flex flex-wrap gap-0.5">
+                  {r.order.map(id => <span key={id} className={`rounded border px-1 text-[10px] font-bold leading-4 ${EQ_STYLE[id].chip}`}>{id === 'LIFT' ? 'LIFT' : id}</span>)}
+                </div>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-base font-bold tabular-nums">{fmtM(an.reverse ? r.D : r.total)}<span className="text-[11px] font-normal text-gray-500">m</span></span>
+                  <span className={`text-[11px] font-bold ${!ok ? 'text-red-600' : an.reverse || r.ext <= 0.5 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {!ok ? 'NG' : an.reverse ? '最小箱' : r.ext > 0.5 ? `延長+${fmtM(r.ext, 1)}` : '収まる'}
+                  </span>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// 必要奥行きと建屋の比較バー
+function DepthBar({ r, cfg, ok }) {
+  const D = cfg.D, tot = r.total, ext = Math.max(0, r.ext);
+  const scale = Math.max(D + ext, tot, 1);
+  const inside = Math.min(tot, D);
+  return (
+    <div className="space-y-1">
+      <div className="relative h-3 rounded-full bg-gray-100 overflow-hidden">
+        <div className="absolute inset-y-0 left-0 bg-gray-300" style={{ width: `${D / scale * 100}%` }} />
+        <div className={`absolute inset-y-0 ${ext > 0.5 ? 'left-0' : 'right-auto'} ${ok ? 'bg-sky-600' : 'bg-red-500'}`} style={{ left: ext > 0.5 ? 0 : `${(D - inside) / scale * 100}%`, width: `${Math.min(tot, scale) / scale * 100}%`, opacity: 0.85 }} />
+        {ext > 0.5 && <div className="absolute inset-y-0 bg-amber-400" style={{ left: 0, width: `${ext / scale * 100}%` }} />}
+      </div>
+      <div className="flex justify-between text-[11px] text-gray-500 tabular-nums">
+        <span><span className="inline-block w-2 h-2 rounded-sm bg-sky-600 align-middle mr-1" />必要 {fmtM(tot)}m</span>
+        {ext > 0.5 && <span className="text-amber-700"><span className="inline-block w-2 h-2 rounded-sm bg-amber-400 align-middle mr-1" />はみ出し {fmtM(ext, 1)}m</span>}
+        <span><span className="inline-block w-2 h-2 rounded-sm bg-gray-300 align-middle mr-1" />建屋 {fmtM(D)}m</span>
+      </div>
+    </div>
+  );
+}
+
+function Acc({ title, sub, children, open }) {
+  return (
+    <details className="group border-t border-gray-100" open={open}>
+      <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none px-4 py-3 flex items-center gap-2 text-sm">
+        <span className="font-semibold text-gray-700">{title}</span>
+        {sub && <span className="ml-auto text-xs text-gray-400 truncate">{sub}</span>}
+        <span className={`${sub ? '' : 'ml-auto '}text-gray-400 text-xs transition-transform group-open:rotate-180`}>▼</span>
+      </summary>
+      <div className="px-4 pb-4 text-xs text-gray-600 space-y-2 leading-relaxed">{children}</div>
+    </details>
+  );
+}
+
+// ---------- 配置案：詳細 ----------
+function PlanDetail({ pick, an, cfg, rank, loadIssues, onApply, royalR, orient, setOrient, autoVertical }) {
   const loadNg = loadIssues.length > 0;
   const r = pick.r;
   const [timing, setTiming] = useState('');
@@ -388,15 +483,15 @@ function PlanCard({ pick, an, cfg, rank, loadIssues, onApply, royalR }) {
   const [datum, setDatum] = useState(cfg.datumRef === 'entry' || (cfg.datumRef !== 'wall' && cfg.mode === 'through') ? 'entry' : 'wall');
   const veh = an.vehicles.find(v => v.id === vehId) || an.vehicles[0];
   const allBad = useMemo(() => conflicts(r.eqs, an.vehicles, an.rules), [r, an]);
-  // 横スクロール時、機器列が中央に来るよう初期位置を合わせる（狭い画面用）
+  const vertical = orient === 'v' || (orient !== 'h' && autoVertical);
   const scRef = useRef(null);
   useEffect(() => {
-    const el = scRef.current; if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    const el = scRef.current; if (!el || vertical || el.scrollWidth <= el.clientWidth + 2) return;
     const svg = el.querySelector('svg'); if (!svg) return;
     const vb = svg.viewBox.baseVal;
     const lo = Math.min(...r.eqs.map(q => q.s)), hi = Math.max(...r.eqs.map(q => q.e));
     el.scrollLeft = Math.max(0, ((lo + hi) / 2 - vb.x) / vb.width * el.scrollWidth - el.clientWidth / 2);
-  }, [r]);
+  }, [r, vertical]);
   const ok = r.ok && !loadNg;
   const warn = ok && r.warn;
   const toneCls = { royal: 'bg-gray-800 text-white', best: 'bg-emerald-600 text-white', alt: 'bg-amber-500 text-white', other: 'bg-gray-200 text-gray-700' }[pick.tone];
@@ -410,142 +505,164 @@ function PlanCard({ pick, an, cfg, rank, loadIssues, onApply, royalR }) {
   }
   loadIssues.forEach(li => ngReasons.push(`輪荷重超過：必要 ${li.need.toLocaleString()}kg ＞ ${li.k} 許容 ${li.cap.toLocaleString()}kg（${(li.need - li.cap).toLocaleString()}kg超過）`));
   r.body.ng.forEach(m => ngReasons.push(m));
+  const expl = explainPlan(r, an, cfg, royalR);
+  const timings = TIMINGS.filter(t => r.eqs.some(q => q.id === t.need && (t.key !== 'LIFT' || q.centerCheck)));
+  const shortT = { SS: 'SS入口', SSX: 'SS通過', BSF: 'BS前輪', BSR: 'BS後輪', HL: 'HL', LIFT: '検車' };
 
-  if (!ok) {
-    return (
-      <div className="rounded-xl border border-red-200 bg-white shadow-sm px-4 py-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-gray-400 tabular-nums">#{rank}</span>
-          {!an.reverse && <TierBadge r={r} />}
-          {pick.tags.map(t => <span key={t} className={`text-xs font-semibold rounded px-2 py-0.5 ${toneCls}`}>{t}</span>)}
-          {!r.fitOk && an.reverse && <span className="text-xs font-bold rounded px-2 py-0.5 bg-red-600 text-white">建屋内収容不可</span>}
-          <div className="flex flex-wrap items-center gap-1 text-xs">
-            {r.order.map((id, i) => (
-              <React.Fragment key={id}>
-                {i > 0 && <span className="text-gray-300">→</span>}
-                <span className={`rounded border px-1.5 py-0.5 font-semibold ${EQ_STYLE[id].chip}`}>{eqLabel(id, an.defs)}</span>
-              </React.Fragment>
-            ))}
-          </div>
-          <span className="ml-auto text-xs font-bold rounded-full px-3 py-1 bg-red-50 text-red-700 ring-1 ring-red-200">NG</span>
-        </div>
-        <div className="text-xs text-gray-600">{explainPlan(r, an, cfg, royalR)[0]}</div>
-        <ul className="text-xs text-red-700 space-y-0.5 list-disc pl-5 tabular-nums">
-          {ngReasons.map((m, i) => <li key={i}>{m}</li>)}
-        </ul>
-      </div>
-    );
-  }
+  // 結論（ひと目で分かる見出し）
+  let head, headCls, sub;
+  if (an.reverse) { head = `必要最小の箱 ${fmtM(r.D, 2)} × ${fmtM(r.W, 2)} m`; headCls = 'text-gray-900'; sub = `延長0で機器と測定車両の車輪が建屋内に収まる最小寸法`; }
+  else if (!ok) { head = '✕ この並びは成立しません'; headCls = 'text-red-700'; sub = ngReasons[0] || ''; }
+  else if (r.ext > 0.5) { head = `土間延長 +${fmtM(r.ext, 1)} m が必要`; headCls = 'text-amber-700'; sub = `必要奥行き ${fmtM(r.total)} m（建屋 ${fmtM(cfg.D)} m）・工事目安 約${r.area.toFixed(1)}㎡`; }
+  else { head = `✓ 建屋に収まります`; headCls = 'text-emerald-700'; sub = `必要奥行き ${fmtM(r.total)} m・余裕 ${fmtM(cfg.D - r.total)} m`; }
+
+  const chips = [];
+  if (r.body.hlFlag) chips.push(['HL要確認', 'bg-amber-50 text-amber-700 ring-amber-200']);
+  if (r.body.minRear < cfg.bodyClear - 0.5) chips.push([r.body.minRear < 0 ? `後端はみ出し ${Math.round(-r.body.minRear).toLocaleString()}` : `後端離隔 ${Math.round(r.body.minRear)}`, cfg.shutterHard ? 'bg-red-50 text-red-700 ring-red-200' : 'bg-amber-50 text-amber-700 ring-amber-200']);
+  if (r.body.minFront < cfg.bodyClear - 0.5) chips.push([`先端離隔 ${Math.round(r.body.minFront)}`, cfg.mode === 'piston' || cfg.shutterHard ? 'bg-red-50 text-red-700 ring-red-200' : 'bg-amber-50 text-amber-700 ring-amber-200']);
+  if (r.snapFailed) chips.push(['丸め不可（厳密値）', 'bg-gray-50 text-gray-600 ring-gray-200']);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
+    <div className={`rounded-2xl border bg-white shadow-sm overflow-hidden ${ok ? 'border-gray-200' : 'border-red-200'}`}>
+      {/* 見出し */}
+      <div className="px-4 pt-3 flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-gray-400 tabular-nums">#{rank}</span>
-          {!an.reverse && <TierBadge r={r} />}
+        {!an.reverse && <TierBadge r={r} />}
         {pick.tags.map(t => <span key={t} className={`text-xs font-semibold rounded px-2 py-0.5 ${toneCls}`}>{an.reverse && t === '最小延長・省スペース案' ? '最小建屋案' : t}</span>)}
-        {!r.fitOk && an.reverse && <span className="text-xs font-bold rounded px-2 py-0.5 bg-red-600 text-white">建屋内収容不可</span>}
-        {r.body.hlFlag && <span className="ml-auto text-xs font-semibold rounded px-2 py-0.5 bg-amber-50 text-amber-700 ring-1 ring-amber-200">HL要確認</span>}
-        <span className={`${r.body.hlFlag ? '' : 'ml-auto '}text-xs font-bold rounded-full px-3 py-1 ${!ok ? 'bg-red-50 text-red-700 ring-1 ring-red-200' : warn ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'}`}>{!ok ? 'NG' : warn ? '警告' : 'OK'}</span>
+        <span className={`ml-auto text-xs font-bold rounded-full px-3 py-1 ring-1 ${!ok ? 'bg-red-50 text-red-700 ring-red-200' : warn ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-emerald-50 text-emerald-700 ring-emerald-200'}`}>{!ok ? 'NG' : warn ? '警告あり' : 'OK'}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-1 px-4 pt-3 text-sm">
-        <span className="text-xs text-gray-400 mr-1">入口</span>
+      <div className="px-4 pt-2">
+        <div className={`text-xl sm:text-2xl font-bold ${headCls}`}>{head}</div>
+        <div className="text-xs text-gray-500 mt-0.5 tabular-nums">{sub}</div>
+      </div>
+      {!an.reverse && <div className="px-4 pt-3"><DepthBar r={r} cfg={cfg} ok={ok} /></div>}
+      <div className="px-4 pt-3 flex flex-wrap items-center gap-1 text-sm">
+        <span className="text-xs text-gray-400 mr-0.5">入口</span>
         {r.order.map((id, i) => (
           <React.Fragment key={id}>
             {i > 0 && <span className="text-gray-300">→</span>}
             <span className={`rounded border px-2 py-0.5 font-semibold ${EQ_STYLE[id].chip}`}>{eqLabel(id, an.defs)}</span>
           </React.Fragment>
         ))}
-        <span className="text-xs text-gray-400 ml-1">{cfg.mode === 'piston' ? '奥' : '出口'}</span>
+        <span className="text-xs text-gray-400 ml-0.5">{cfg.mode === 'piston' ? '奥壁' : '出口'}</span>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-gray-100 mt-3 border-y border-gray-100">
-        {an.reverse ? (<>
-          <Metric label="必要最小の箱（延長0）" value={`${fmtM(r.D, 2)} × ${fmtM(r.W, 2)} m`} accent="text-gray-900" />
-          <Metric label={cfg.mode === 'through' ? '車体全体（前後端）まで' : '車体（後端）までシャッター内'} value={`${fmtM(r.dBody)} m`} />
-          <Metric label="機器本体のみ（参考）" value={`${fmtM(r.dEq)} m`} />
-          <Metric label={cfg.mode === 'through' ? '↑の場合の前後合計の水平土間' : '↑の場合の入口側土間'} value={`+${fmtM(Math.max(0, r.levelD - r.dEq), 1)} m`} accent="text-amber-600" />
-        </>) : (<>
-        <Metric label="必要奥行き合計" value={`${fmtM(r.total)} m`} />
-        <Metric label="必要水平土間延長" value={r.ext > 0 ? `+${fmtM(r.ext, 1)} m` : '±0.0 m'} accent={r.ext > 0 ? (r.extOk ? 'text-amber-600' : 'text-red-600') : 'text-emerald-600'} />
-        <Metric label="土間工事 目安面積" value={r.ext > 0 ? `約 ${r.area.toFixed(1)} ㎡` : '—'} />
-        <Metric label="建屋内の余裕" value={r.ext > 0 ? '—' : `${fmtM(cfg.D - r.total)} m`} />
-        </>)}
-      </div>
-      <div className="px-4 pt-2.5 text-xs text-gray-700 space-y-0.5">
-        {explainPlan(r, an, cfg, royalR).map((t, i) => <div key={i} className="flex gap-1.5"><span className="text-gray-400">{i === 0 ? 'なぜこの配置か：' : '　'}</span><span>{t}</span></div>)}
-      </div>
-      <div className="px-4 pt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <span className={r.body.minFront < cfg.bodyClear ? ((cfg.mode === 'piston' || cfg.shutterHard) ? 'text-red-600 font-semibold' : 'text-amber-600 font-semibold') : 'text-gray-500'}>先端↔{cfg.mode === 'piston' ? '奥壁' : '出口'} 最小 {Math.round(r.body.minFront).toLocaleString()} mm</span>
-        <span className={r.body.minRear < cfg.bodyClear ? (cfg.shutterHard ? 'text-red-600 font-semibold' : 'text-amber-600 font-semibold') : 'text-gray-500'}>後端↔入口シャッター（SS入口端含む） 最小 {r.body.minRear < 0 ? `−${Math.round(-r.body.minRear).toLocaleString()}（はみ出し）` : Math.round(r.body.minRear).toLocaleString()} mm</span>
-        <span className="text-gray-400">基準 {cfg.bodyClear} mm</span>
-      </div>
-      {ngReasons.length > 0 && <div className="px-4 pt-1 text-xs text-red-600">NG：{ngReasons.join('／')}</div>}
-      {r.body.warns.length > 0 && <div className="px-4 pt-1 text-xs text-amber-700">警告：{r.body.warns.join('／')}</div>}
-      <div ref={scRef} className="pt-2 overflow-x-auto overscroll-x-contain">
-        <div className="min-w-[720px] md:min-w-[600px] xl:min-w-0 px-2"><PlanSVG an={an} r={r} cfg={cfg} timing={timing} veh={veh} uid={r.key} /></div>
-      </div>
-      <div className="xl:hidden px-4 text-[11px] text-gray-400">← 図面は横スクロールできます →</div>
-      <div className="px-4 pb-4 pt-2 space-y-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-gray-500 mr-1">測定タイミング</span>
-          {TIMINGS.filter(t => r.eqs.some(q => q.id === t.need && (t.key !== 'LIFT' || q.centerCheck))).map(t => {
-            const tBad = allBad.filter(b => b.timing === t.key).length;
-            return (
-              <button key={t.key} onClick={() => setTiming(timing === t.key ? '' : t.key)}
-                className={`text-xs rounded-md border px-3 py-1.5 min-h-[34px] flex items-center gap-1.5 ${timing === t.key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`}>
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${tBad ? 'bg-red-500' : 'bg-emerald-500'}`} />{t.label}
-              </button>
-            );
-          })}
-          <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center gap-1.5">
-            <div className="flex rounded-md border border-gray-300 overflow-hidden text-xs">
-              {[['ENV', '最大車両']].concat(an.minVeh ? [['MIN', '最小車両']] : []).map(([id, lb]) => {
-                const nb = allBad.filter(b => b.v === id).length;
-                return <button key={id} onClick={() => setVehId(id)} className={`px-3 py-1.5 min-h-[34px] flex items-center gap-1.5 ${vehId === id ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}><span className={`inline-block h-1.5 w-1.5 rounded-full ${nb ? 'bg-red-500' : 'bg-emerald-500'}`} />{lb}</button>;
-              })}
+      {chips.length > 0 && <div className="px-4 pt-2 flex flex-wrap gap-1.5">{chips.map(([t, c]) => <span key={t} className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ring-1 tabular-nums ${c}`}>{t}</span>)}</div>}
+      {expl.length > 0 && <div className="px-4 pt-2 text-xs text-gray-600 leading-relaxed">{expl[0]}</div>}
+
+      {ok ? (
+        <>
+          {/* 図面ツールバー */}
+          <div className="px-4 pt-3 space-y-2">
+            <div className="-mx-4 px-4 overflow-x-auto">
+              <div className="flex gap-1 w-max">
+                <button onClick={() => setTiming('')} className={`text-xs rounded-full border px-3 py-1.5 min-h-[34px] ${!timing ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-300'}`}>配置のみ</button>
+                {timings.map(t => {
+                  const tBad = allBad.filter(b => b.timing === t.key).length;
+                  return (
+                    <button key={t.key} onClick={() => setTiming(timing === t.key ? '' : t.key)} title={t.label}
+                      className={`text-xs rounded-full border px-3 py-1.5 min-h-[34px] flex items-center gap-1.5 whitespace-nowrap ${timing === t.key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-700 border-gray-300'}`}>
+                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${tBad ? 'bg-red-500' : 'bg-emerald-500'}`} />{shortT[t.key] || t.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            {an.vehicles.length > 2 && (
-              <select className="text-base md:text-xs border border-gray-300 rounded px-1.5 py-1.5 min-h-[34px] max-w-[11rem]" value={['ENV', 'MIN'].includes(vehId) ? '' : vehId} onChange={e => setVehId(e.target.value || 'ENV')}>
-                <option value="">個別車種…</option>
-                {an.vehicles.filter(v => !['ENV', 'MIN'].includes(v.id)).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-              </select>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex rounded-full border border-gray-300 overflow-hidden text-xs">
+                {[['ENV', '最大車両']].concat(an.minVeh ? [['MIN', '最小車両']] : []).map(([id, lb]) => (
+                  <button key={id} onClick={() => setVehId(id)} className={`px-3 py-1.5 min-h-[32px] ${vehId === id ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>{lb}</button>
+                ))}
+              </div>
+              {an.vehicles.length > 2 && (
+                <select className="text-base md:text-xs border border-gray-300 rounded-full px-2 py-1 min-h-[32px] max-w-[9.5rem]" value={['ENV', 'MIN'].includes(vehId) ? '' : vehId} onChange={e => setVehId(e.target.value || 'ENV')}>
+                  <option value="">個別車種…</option>
+                  {an.vehicles.filter(v => !['ENV', 'MIN'].includes(v.id)).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                </select>
+              )}
+              <div className="ml-auto flex rounded-full border border-gray-300 overflow-hidden text-xs" title="図面の向き">
+                {[['auto', '自動'], ['h', '横'], ['v', '縦']].map(([k, lb]) => (
+                  <button key={k} onClick={() => setOrient(k)} className={`px-2.5 py-1.5 min-h-[32px] ${orient === k ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>{lb}</button>
+                ))}
+              </div>
+            </div>
+            {timing && <div className="text-[11px] text-gray-500">{(TIMINGS.find(t => t.key === timing) || {}).label}：<span className="text-orange-600 font-semibold">橙＝測定輪</span>・<span className="text-emerald-600 font-semibold">緑＝非干渉</span>・<span className="text-red-600 font-semibold">赤＝干渉</span>（表示車両 {veh.name}）</div>}
           </div>
+          {/* 図面 */}
+          <div ref={scRef} className={`pt-2 ${vertical ? '' : 'overflow-x-auto overscroll-x-contain'}`}>
+            <div className={vertical ? 'mx-auto max-w-[520px] px-1' : 'min-w-[680px] lg:min-w-0 px-2'}><PlanSVG an={an} r={r} cfg={cfg} timing={timing} veh={veh} uid={r.key} vertical={vertical} /></div>
+          </div>
+          {!vertical && <div className="lg:hidden px-4 text-[11px] text-gray-400">← 図面は横にスクロールできます →</div>}
+        </>
+      ) : (
+        <div className="px-4 pt-3">
+          <ul className="text-xs text-red-700 space-y-1 list-disc pl-5 tabular-nums">{ngReasons.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
-        <div className="text-xs text-gray-500 leading-relaxed">
-          <div className="text-gray-700">
-            <span className="font-semibold">芯々寸法（{cfg.mode === 'piston' ? '入口基準' : '入口基準'}）：</span>
-            {(() => {
-              const ch = centerChain(r.eqs, cfg.D, Math.max(0, r.near), Math.min(cfg.D, r.far), 'center');
-              const nm = x => { if (x === 0) return '入口'; if (x === Math.round(cfg.D)) return cfg.mode === 'piston' ? '奥壁' : '出口'; const q = r.eqs.find(q => Math.round(eqCenter(q)) === x); return q ? `${eqLabel(q.id, an.defs)}芯` : ''; };
-              return ch.segs.map((sg, i) => <span key={i} className="tabular-nums">{i > 0 && '・'}{nm(sg.a)}〜{nm(sg.b)} {sg.len.toLocaleString()}</span>);
-            })()} mm
-          </div>
-          <div className="text-gray-400">（参考・縁間：{gaps.map((g, i) => <span key={i} className={`tabular-nums ${['SS-BS', 'BS-SS'].includes(r.order[i] + '-' + r.order[i + 1]) ? 'text-sky-700' : ''}`}>{i > 0 && '・'}{eqLabel(r.order[i], an.defs)}–{eqLabel(r.order[i + 1], an.defs)} {g.toLocaleString()}</span>)} mm）</div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-gray-600">
-            <span className="font-semibold">墨出し：</span>
-            <span className="inline-flex rounded border border-gray-300 overflow-hidden">
-              {[['wall', cfg.mode === 'piston' ? '奥壁基準' : '出口基準'], ['entry', '入口基準']].map(([k, lb]) => (
-                <button key={k} onClick={() => setDatum(k)} className={`px-2 py-0.5 ${datum === k ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>{lb}</button>
-              ))}
-            </span>
-            <span className="tabular-nums">{(datum === 'wall' ? r.eqs.slice().reverse() : r.eqs).map((q, i) => { const c = Math.round(eqCenter(q)); return <span key={q.id}>{i > 0 && ' / '}{eqLabel(q.id, an.defs)}芯 {datum === 'wall' ? `D−${(Math.round(cfg.D) - c).toLocaleString()}` : c.toLocaleString()}</span>; })}</span>
-            {r.snapApplied && <span className="text-emerald-700">芯座標 {cfg.centerSnap}mm丸め済</span>}
-            {r.snapFailed && <span className="text-amber-700">※丸め適用不可（厳密値表示）</span>}
-          </div>
-          <span className="ml-2 text-gray-400">配置探索：{r.dir === 'exact' ? '厳密探索（差分制約）' : (r.dir && r.dir.startsWith('rev') ? '奥側から詰め' : '入口側から詰め')}{r.hlSlid ? '＋HL奥寄せ' : ''}{r.liftAlign === 'center' ? '＋リフトBS〜HL中央' : r.liftAlign === 'hlSync' ? '＋リフトHL測定位置一致' : r.liftSlid ? '＋リフトBS寄せ' : ''}{r.truncated ? '（探索上限で打切り・準最適の可能性）' : ''}</span>
-          <span className="ml-2 text-gray-400">表示車両：{veh.name}（WB {veh.wb} / FOH {veh.foh}）</span>
-          {allBad.length === 0 ? <span className="text-emerald-600 ml-2">{an.rules.rangeMode !== 'discrete' ? `非測定輪の干渉なし（全車レンジ WB ${Math.min(...an.vehicles.map(v => v.wb)).toLocaleString()}〜${Math.max(...an.vehicles.map(v => v.wb)).toLocaleString()}・中間車両も保証）` : `非測定輪の干渉なし（判定車両 ${an.vehicles.length}台）`}</span> : <span className="text-red-600 ml-2">干渉 {allBad.length}件</span>}
-        </div>
-        {an.reverse && onApply && <button onClick={() => onApply(r)} className="w-full sm:w-auto rounded-md bg-gray-800 text-white text-sm px-4 py-2">この寸法（{r.D.toLocaleString()} × {r.W.toLocaleString()}）で検証モードへ反映</button>}
+      )}
+
+      <div className="mt-3">
+        {an.reverse && (
+          <Acc title="必要最小の箱の内訳" open>
+            <div className="grid grid-cols-2 gap-2">
+              <Metric label="必要最小の箱（延長0）" value={`${fmtM(r.D, 2)} × ${fmtM(r.W, 2)} m`} />
+              <Metric label={cfg.mode === 'through' ? '車体全体（前後端）まで' : '車体（後端）までシャッター内'} value={`${fmtM(r.dBody)} m`} />
+              <Metric label="機器本体のみ（参考）" value={`${fmtM(r.dEq)} m`} />
+              <Metric label={cfg.mode === 'through' ? '↑の場合の前後合計の水平土間' : '↑の場合の入口側土間'} value={`+${fmtM(Math.max(0, r.levelD - r.dEq), 1)} m`} accent="text-amber-600" />
+            </div>
+            {onApply && <button onClick={() => onApply(r)} className="w-full sm:w-auto rounded-lg bg-gray-800 text-white text-sm px-4 py-2.5">この寸法（{r.D.toLocaleString()} × {r.W.toLocaleString()}）で検証モードへ</button>}
+          </Acc>
+        )}
+        {ok && (
+          <Acc title="寸法・墨出し" sub="芯々寸法・縁間・墨出し位置">
+            <div className="text-gray-700">
+              <div className="font-semibold mb-0.5">芯々寸法（入口から）</div>
+              {(() => {
+                const ch = centerChain(r.eqs, cfg.D, Math.max(0, r.near), Math.min(cfg.D, r.far), 'center');
+                const nm = x => { if (x === 0) return '入口'; if (x === Math.round(cfg.D)) return cfg.mode === 'piston' ? '奥壁' : '出口'; const q = r.eqs.find(q => Math.round(eqCenter(q)) === x); return q ? `${eqLabel(q.id, an.defs)}芯` : ''; };
+                return <div className="grid grid-cols-[1fr_auto] gap-x-3 tabular-nums">{ch.segs.map((sg, i) => <React.Fragment key={i}><span>{nm(sg.a)} 〜 {nm(sg.b)}</span><span className="text-right font-semibold">{sg.len.toLocaleString()}</span></React.Fragment>)}</div>;
+              })()}
+            </div>
+            <div className="text-gray-500">縁間（参考）：{gaps.map((g, i) => <span key={i} className={`tabular-nums ${['SS-BS', 'BS-SS'].includes(r.order[i] + '-' + r.order[i + 1]) ? 'text-sky-700' : ''}`}>{i > 0 && '・'}{eqLabel(r.order[i], an.defs)}–{eqLabel(r.order[i + 1], an.defs)} {g.toLocaleString()}</span>)} mm</div>
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="font-semibold text-gray-700">墨出し</span>
+                <span className="inline-flex rounded-full border border-gray-300 overflow-hidden">
+                  {[['wall', cfg.mode === 'piston' ? '奥壁基準' : '出口基準'], ['entry', '入口基準']].map(([k, lb]) => (
+                    <button key={k} onClick={() => setDatum(k)} className={`px-2.5 py-1 ${datum === k ? 'bg-gray-800 text-white' : 'bg-white text-gray-600'}`}>{lb}</button>
+                  ))}
+                </span>
+                {r.snapApplied && <span className="text-emerald-700">芯 {cfg.centerSnap}mm丸め済</span>}
+              </div>
+              <div className="grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
+                {(datum === 'wall' ? r.eqs.slice().reverse() : r.eqs).map(q => { const c = Math.round(eqCenter(q)); return <React.Fragment key={q.id}><span>{eqLabel(q.id, an.defs)}芯</span><span className="font-semibold">{datum === 'wall' ? `D − ${(Math.round(cfg.D) - c).toLocaleString()}` : c.toLocaleString()} mm</span></React.Fragment>; })}
+              </div>
+            </div>
+          </Acc>
+        )}
+        <Acc title="判定の詳細" sub={ok ? (warn ? '警告あり' : '問題なし') : 'NG'}>
+          {expl.length > 1 && <div className="text-gray-700">{expl.slice(1).map((t, i) => <div key={i}>{t}</div>)}</div>}
+          {!an.reverse && <div className="grid grid-cols-2 gap-2">
+            <Metric label="必要奥行き合計" value={`${fmtM(r.total)} m`} />
+            <Metric label="必要水平土間延長" value={r.ext > 0 ? `+${fmtM(r.ext, 1)} m` : '±0.0 m'} accent={r.ext > 0 ? (r.extOk ? 'text-amber-600' : 'text-red-600') : 'text-emerald-600'} />
+            <Metric label="土間工事 目安面積" value={r.ext > 0 ? `約 ${r.area.toFixed(1)} ㎡` : '—'} />
+            <Metric label="建屋内の余裕" value={r.ext > 0 ? '—' : `${fmtM(cfg.D - r.total)} m`} />
+          </div>}
+          <div className="tabular-nums">先端↔{cfg.mode === 'piston' ? '奥壁' : '出口'} 最小 {Math.round(r.body.minFront).toLocaleString()} mm ／ 後端↔入口シャッター（SS入口端含む） 最小 {r.body.minRear < 0 ? `−${Math.round(-r.body.minRear).toLocaleString()}（はみ出し）` : Math.round(r.body.minRear).toLocaleString()} mm（基準 {cfg.bodyClear} mm）</div>
+          {ok && ngReasons.length === 0 && r.body.warns.length === 0 && <div className="text-emerald-700">警告はありません。</div>}
+          {r.body.warns.length > 0 && <ul className="list-disc pl-5 text-amber-700">{r.body.warns.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          {ok && ngReasons.length > 0 && <ul className="list-disc pl-5 text-red-700">{ngReasons.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          <div className={allBad.length ? 'text-red-600' : 'text-emerald-700'}>{allBad.length === 0 ? (an.rules.rangeMode !== 'discrete' ? `非測定輪の干渉なし（全車レンジ WB ${Math.min(...an.vehicles.map(v => v.wb)).toLocaleString()}〜${Math.max(...an.vehicles.map(v => v.wb)).toLocaleString()}・中間車両も保証）` : `非測定輪の干渉なし（判定車両 ${an.vehicles.length}台）`) : `干渉 ${allBad.length}件`}</div>
+          <div className="text-gray-400">配置探索：{r.dir === 'exact' ? '厳密探索（差分制約）' : (r.dir && r.dir.startsWith('rev') ? '奥側から詰め' : '入口側から詰め')}{r.hlSlid ? '＋HL奥寄せ' : ''}{r.liftAlign === 'center' ? '＋リフトBS〜HL中央' : r.liftAlign === 'hlSync' ? '＋リフトHL測定位置一致' : r.liftSlid ? '＋リフトBS寄せ' : ''}{r.truncated ? '（探索上限で打切り・準最適の可能性）' : ''}</div>
+        </Acc>
       </div>
     </div>
   );
 }
+
 function Metric({ label, value, accent = 'text-gray-900' }) {
   return (
-    <div className="bg-white px-4 py-2.5">
+    <div className="rounded-lg bg-gray-50 px-3 py-2">
       <div className="text-[11px] text-gray-500">{label}</div>
-      <div className={`text-lg font-bold tabular-nums ${accent}`}>{value}</div>
+      <div className={`text-base font-bold tabular-nums ${accent}`}>{value}</div>
     </div>
   );
 }
@@ -627,7 +744,8 @@ function App() {
   const [cats, setCats] = useState(stored && stored.cats ? stored.cats.map(c => ({ ...(DEFAULT_CATS.find(d => d.id === c.id) || {}), ...c })) : DEFAULT_CATS);
   const [mobileTab, setMobileTab] = useState('result');
   const [pinned, setPinned] = useState([]);
-  const [showAll, setShowAll] = useState(false);
+  const [selKey, setSelKey] = useState('');
+  const [orient, setOrient] = useState('auto');
   const set = (k, v) => setCfg(c => ({ ...c, [k]: v }));
 
   useEffect(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ cfg, master, lifts, cats })); } catch (e) { } }, [cfg, master, lifts, cats]);
@@ -640,7 +758,7 @@ function App() {
   const an = useMemo(() => deferred.calcMode === 'reverse' ? reverseAnalyze(deferred) : analyze(deferred), [deferred]);
   const isRev = !!an.reverse;
   const cardCfg = r => isRev ? { ...cfg, D: r.D, W: r.W, maxExt: 0 } : cfg;
-  const applyToVerify = r => { setCfg(c => ({ ...c, calcMode: 'verify', D: r.D, W: r.W })); setPinned(ps => ps.includes(r.key) ? ps : ps.concat([r.key])); setMobileTab('result'); };
+  const applyToVerify = r => { setCfg(c => ({ ...c, calcMode: 'verify', D: r.D, W: r.W })); setPinned(ps => ps.includes(r.key) ? ps : ps.concat([r.key])); setSelKey(r.key); setMobileTab('result'); };
   const stale = deferred !== input;
   const env = an.envelope;
   const loadIssues = env ? Object.keys(master).filter(k => master[k].cap !== '' && Number(master[k].cap) > 0 && Number(master[k].cap) < env.load && (k !== 'FF' || cfg.ffOn)).map(k => ({ k, cap: Number(master[k].cap), need: env.load })) : [];
@@ -664,42 +782,16 @@ function App() {
   const toggleCat = id => set('selectedCats', cfg.selectedCats.includes(id) ? cfg.selectedCats.filter(x => x !== id) : cfg.selectedCats.concat([id]));
   const reset = () => { setCfg(DEFAULT_CFG); setMaster(DEFAULT_MASTER); setLifts(DEFAULT_LIFTS); setCats(DEFAULT_CATS); };
 
-  const okCount = an.error ? 0 : okList.length;
-  return (
-    <div className="min-h-screen bg-gray-100 text-gray-800">
-      <div className="sticky top-0 z-30 md:static print:hidden">
-        <header className="bg-white border-b border-gray-200 px-3 sm:px-5 py-2.5 md:py-3 flex items-center gap-3">
-          <div className="h-8 w-8 shrink-0 rounded bg-gray-800 text-white grid place-items-center text-sm font-bold">車</div>
-          <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-bold leading-tight truncate">車検検査ライン 機器配置シミュレーター</h1>
-            <p className="hidden sm:block text-xs text-gray-500">有効寸法と対象車両から全順列を探索し、配置案と水平土間延長を比較</p>
-          </div>
-          <button onClick={() => window.print()} className="ml-auto shrink-0 text-xs rounded border border-gray-300 px-3 py-1.5 hover:bg-gray-50">印刷</button>
-        </header>
-        <nav className="md:hidden grid grid-cols-2 bg-white border-b border-gray-200 text-sm font-semibold">
-          {[['result', '結果・図面', okCount ? `成立${okCount}` : ''], ['settings', '条件設定', '']].map(([k, lb, badge]) => (
-            <button key={k} onClick={() => { setMobileTab(k); window.scrollTo(0, 0); }}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 ${mobileTab === k ? 'border-gray-800 text-gray-900' : 'border-transparent text-gray-500'}`}>
-              {lb}{badge && <span className="text-[11px] font-bold rounded-full bg-emerald-50 text-emerald-700 px-1.5">{badge}</span>}
-            </button>
-          ))}
-        </nav>
-      </div>
-      <div className="md:flex">
-        <aside className={`${mobileTab === 'settings' ? 'block' : 'hidden'} md:block md:w-72 lg:w-80 md:shrink-0 bg-white border-r border-gray-200 md:h-[calc(100vh-57px)] md:overflow-y-auto md:sticky md:top-0 print:hidden`}>
-          <div className="px-4 pt-3 pb-1 text-[11px] font-bold tracking-wider text-gray-400">基本条件</div>
-          <Section title="計算モード">
+  const settingsPanel = (
+    <>
+          <Section title="① 計算モード・建屋">
             <Seg value={cfg.calcMode} onChange={v => set('calcMode', v)} options={[{ v: 'verify', label: '検証（寸法→判定）' }, { v: 'reverse', label: '逆算（条件→箱）' }]} />
             <p className="text-[11px] text-gray-400 -mt-1">{cfg.calcMode === 'reverse' ? '機器と対象車両から、延長0で収まる必要最小の建屋寸法を算出' : '建屋寸法を入力し、収まるか・土間延長を判定'}</p>
-          </Section>
-          <Section title="工場・敷地条件">
             {cfg.calcMode === 'reverse' ? (
               <NumField label="左右の通路・メンテ余裕（片側）" value={cfg.aisle} onChange={v => set('aisle', v)} step={50} hint="目安 500〜600" />
             ) : (<>
-            <div className="grid grid-cols-2 gap-2">
-              <NumField label="有効奥行き" value={cfg.D} onChange={v => set('D', v)} step={50} hint="実績 12925" />
-              <NumField label="有効幅" value={cfg.W} onChange={v => set('W', v)} step={50} />
-            </div>
+              <NumField label="有効奥行き" value={cfg.D} onChange={v => set('D', v)} step={50} stepper={100} hint="実績 12925" />
+              <NumField label="有効幅" value={cfg.W} onChange={v => set('W', v)} step={50} stepper={100} />
             </>)}
             <div><div className="text-xs text-gray-600 mb-1">搬入形式</div>
               <Seg value={cfg.mode} onChange={v => set('mode', v)} options={[{ v: 'piston', label: 'ピストン型' }, { v: 'through', label: '通り抜け型' }]} />
@@ -707,64 +799,15 @@ function App() {
             </div>
             {cfg.calcMode !== 'reverse' && <SliderField label="水平土間の最大許容延長" value={cfg.maxExt} onChange={v => set('maxExt', v)} min={0} max={5000} step={50} />}
           </Section>
-          <Section title="検査機器構成">
+          <Section title="② 検査機器">
             <label className="block"><div className="text-xs text-gray-600 mb-1">検車装置</div>
               <select className="w-full rounded border border-gray-300 px-2 py-2 text-base md:text-sm" value={cfg.liftId} onChange={e => set('liftId', e.target.value)}>
                 {lifts.map(l => <option key={l.id} value={l.id}>{l.id === 'NONE' ? 'なし' : `${l.name}（${l.model}）${l.width}×${l.length}`}</option>)}
               </select>
             </label>
-            <NumField label="SS–BS 連続配置時の最小離隔" value={cfg.ssBsGap} onChange={v => set('ssBsGap', v)} step={10} hint="ローラー接触防止・特例優先" />
-            {(() => { const half = master.SS.length / 2 + master.BS.length / 2; return (
-              <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
-                <span>（＝SS芯〜BS芯 最小 {Math.round(half + Number(cfg.ssBsGap || 0)).toLocaleString()} mm）</span>
-                {[710, 800, 1000].map(c => <button key={c} onClick={() => set('ssBsGap', Math.round(c - half))} className={`rounded border px-2 py-1 ${Math.round(half + Number(cfg.ssBsGap || 0)) === c ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-300 hover:bg-gray-50'}`}>芯々{c.toLocaleString()}</button>)}
-              </div>); })()}
-            <NumField label="その他の機器間 最小離隔" value={cfg.minGap} onChange={v => set('minGap', v)} step={10} hint="リフト・FF等／ピット・施工余裕" />
-            <p className="text-[11px] text-gray-400 -mt-1">SS–BSが隣り合う場合はSS–BSの値のみを適用（その他の値より小さくても可）。その他の機器間の目安は 250〜500mm。</p>
-            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const cc = l && l.id !== 'NONE' && (l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return cc ? (
-              <label className="block">
-                <div className="flex justify-between text-xs text-gray-600 mb-1"><span>BS→リフト時：BS前端〜後輪芯の最小距離</span><span className="text-gray-400">目安 100〜150</span></div>
-                <div className="flex items-center gap-1">
-                  <input type="number" step={10} placeholder={`空欄＝バッファ ${cfg.buffer}`} className="w-full rounded border border-gray-300 px-2 py-1.5 text-base md:text-sm text-right tabular-nums" value={cfg.bsLiftOffset} onChange={e => set('bsLiftOffset', e.target.value === '' ? '' : Number(e.target.value))} />
-                  <span className="text-xs text-gray-400 w-7">mm</span>
-                </div>
-                <p className="text-[11px] text-gray-500 mt-1">（＝BS芯〜リフト芯 最小 {env ? Math.round(master.BS.length / 2 + (cfg.bsLiftOffset === '' || cfg.bsLiftOffset === undefined ? Number(cfg.buffer) : Number(cfg.bsLiftOffset)) + env.wb / 2).toLocaleString() : '—'} mm・最大WB {env ? env.wb.toLocaleString() : '—'}）</p>
-                <p className="text-[11px] text-gray-400 mt-1">BSの直後にリフトを置く並びで、最大車両の検車時後輪芯をBS前端＋この距離以上に（他の並びは自由）。</p>
-              </label>) : null; })()}
-            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const cc = l && l.id !== 'NONE' && (l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return cc ? (
-              <div><div className="text-xs text-gray-600 mb-1">リフト配置の寄せ方</div>
-                <Seg value={cfg.liftAlign || 'bs'} onChange={v => set('liftAlign', v)} options={[{ v: 'bs', label: 'BS寄せ（初期）' }, { v: 'center', label: 'BS〜HL中央' }, { v: 'hlSync', label: 'HL測定位置一致' }]} />
-                <p className="text-[11px] text-gray-400 mt-1">{{ bs: 'BS前端＋上の距離まで最大車両の検車時後輪芯を寄せる（初期値）', center: 'BS終端とHL始端の中点にリフト中心を合わせる（実CADに近い）', hlSync: '検車時の車両先端（リフト中心＋WB/2＋FOH）をHL受光部−測定距離に合わせる' }[cfg.liftAlign || 'bs']}。必要奥行きは変えない範囲で調整（範囲外は端に寄せる）。</p>
-              </div>) : null; })()}
-            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const dOn = l && l.id !== 'NONE' && !(l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return dOn ? (
-              <div>
-                <NumField label="ドライブオン式リフトの前後余裕" value={cfg.driveOnMargin} onChange={v => set('driveOnMargin', v)} step={50} hint="目安 300〜500" />
-                <p className="text-[11px] text-gray-400 mt-1">リフト前後（BS–リフト・リフト–HL等）の最小離隔に「その他の機器間」の代わりに適用。リフトが車長より長いときは自動でBS側が入口側へ押し出される。</p>
-              </div>) : null; })()}
             <Toggle checked={cfg.ffOn} onChange={v => set('ffOn', v)} label="フルフラットフリーローラー（FF）を設置" sub={`IM-2488 ${master.FF.width}×${master.FF.length}／BSの後方（入口側）に配置`} />
-            {cfg.mode === 'piston' && <NumField label="奥壁〜HL芯（HL最後尾・回り込み）" value={cfg.hlWallDist} onChange={v => set('hlWallDist', v)} step={50} hint="目安 800〜1,250" />}
-            {cfg.ffOn && <>
-              <NumField label="BS芯〜FF前端の距離" value={cfg.ffDist} onChange={v => set('ffDist', v)} hint="仕様図 AOA425-01" />
-              <p className="text-[11px] text-gray-500 -mt-1">（＝FF芯〜BS芯 {Math.round(Number(cfg.ffDist || 0) + master.FF.length / 2).toLocaleString()} mm）</p>
-              <div className="flex flex-wrap gap-1.5 -mt-1">
-                {[[1610, '1,610：仕様図AOA425-01'], [1580, '1,580：CAD実績（680+900）']].map(([v, lb]) => (
-                  <button key={v} onClick={() => set('ffDist', v)} className={`text-xs rounded border px-2.5 py-1.5 ${Number(cfg.ffDist) === v ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>{lb}</button>
-                ))}
-              </div>
-              <Seg value={cfg.ffMode || 'fixed'} onChange={v => set('ffMode', v)} options={[{ v: 'fixed', label: `固定（${Number(cfg.ffDist || 0).toLocaleString()}mmちょうど）` }, { v: 'min', label: '以上（下限のみ）' }]} />
-              {(cfg.ffMode || 'fixed') === 'fixed' && <NumField label="固定時の許容誤差（±）" value={cfg.ffTol} onChange={v => set('ffTol', v)} step={5} hint="初期 0" />}
-            </>}
           </Section>
-          <Section title="図面・寸法表示">
-            <div><div className="text-xs text-gray-600 mb-1">主寸法線</div>
-              <Seg value={cfg.dimStyle || 'center'} onChange={v => set('dimStyle', v)} options={[{ v: 'center', label: '芯々（CAD標準）' }, { v: 'edge', label: '縁間' }]} />
-            </div>
-            <div><div className="text-xs text-gray-600 mb-1">芯座標の丸め（{cfg.mode === 'piston' ? '奥壁基準' : '入口基準'}）</div>
-              <Seg value={Number(cfg.centerSnap) || 0} onChange={v => set('centerSnap', v)} options={[{ v: 0, label: 'なし' }, { v: 5, label: '5mm' }, { v: 10, label: '10mm' }, { v: 50, label: '50mm' }]} />
-              <p className="text-[11px] text-gray-400 mt-1">干渉なし・隣接ルール維持・延長を増やさない範囲で各機器芯を丸め（FF固定時はBSと一体移動）。丸められない案は厳密値のまま注記。逆算モードは厳密値。</p>
-            </div>
-          </Section>
-          <Section title="対象車両（包絡＝最大値合成）">
+          <Section title="③ 対象車両">
             <div className="space-y-2">
               {cats.map(c => (
                 <Toggle key={c.id} checked={cfg.selectedCats.includes(c.id)} onChange={() => toggleCat(c.id)} label={c.name} sub={`全長${c.length} / FOH${c.foh} / WB${c.wb} / ${c.load}kg`} />
@@ -799,7 +842,58 @@ function App() {
             )}
           </Section>
 
-          <div className="px-4 pt-3 pb-1 text-[11px] font-bold tracking-wider text-gray-400">詳細（タップで開く）</div>
+          <div className="px-4 pt-4 pb-1 text-[11px] font-bold tracking-wider text-gray-400">詳細設定（タップで開く）</div>
+          <Fold title="機器の離隔・寸法" summary={`SS–BS ${cfg.ssBsGap}／その他 ${cfg.minGap}${cfg.ffOn ? `／FF ${cfg.ffDist}` : ''}`}>
+            <NumField label="SS–BS 連続配置時の最小離隔" value={cfg.ssBsGap} onChange={v => set('ssBsGap', v)} step={10} hint="ローラー接触防止・特例優先" />
+            {(() => { const half = master.SS.length / 2 + master.BS.length / 2; return (
+              <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
+                <span>（＝SS芯〜BS芯 最小 {Math.round(half + Number(cfg.ssBsGap || 0)).toLocaleString()} mm）</span>
+                {[710, 800, 1000].map(c => <button key={c} onClick={() => set('ssBsGap', Math.round(c - half))} className={`rounded border px-2 py-1 ${Math.round(half + Number(cfg.ssBsGap || 0)) === c ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-300 hover:bg-gray-50'}`}>芯々{c.toLocaleString()}</button>)}
+              </div>); })()}
+            <NumField label="その他の機器間 最小離隔" value={cfg.minGap} onChange={v => set('minGap', v)} step={10} hint="リフト・FF等／ピット・施工余裕" />
+            <p className="text-[11px] text-gray-400 -mt-1">SS–BSが隣り合う場合はSS–BSの値のみを適用（その他の値より小さくても可）。その他の機器間の目安は 250〜500mm。</p>
+            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const cc = l && l.id !== 'NONE' && (l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return cc ? (
+              <label className="block">
+                <div className="flex justify-between text-xs text-gray-600 mb-1"><span>BS→リフト時：BS前端〜後輪芯の最小距離</span><span className="text-gray-400">目安 100〜150</span></div>
+                <div className="flex items-center gap-1">
+                  <input type="number" step={10} placeholder={`空欄＝バッファ ${cfg.buffer}`} className="w-full rounded border border-gray-300 px-2 py-1.5 text-base md:text-sm text-right tabular-nums" value={cfg.bsLiftOffset} onChange={e => set('bsLiftOffset', e.target.value === '' ? '' : Number(e.target.value))} />
+                  <span className="text-xs text-gray-400 w-7">mm</span>
+                </div>
+                <p className="text-[11px] text-gray-500 mt-1">（＝BS芯〜リフト芯 最小 {env ? Math.round(master.BS.length / 2 + (cfg.bsLiftOffset === '' || cfg.bsLiftOffset === undefined ? Number(cfg.buffer) : Number(cfg.bsLiftOffset)) + env.wb / 2).toLocaleString() : '—'} mm・最大WB {env ? env.wb.toLocaleString() : '—'}）</p>
+                <p className="text-[11px] text-gray-400 mt-1">BSの直後にリフトを置く並びで、最大車両の検車時後輪芯をBS前端＋この距離以上に（他の並びは自由）。</p>
+              </label>) : null; })()}
+            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const cc = l && l.id !== 'NONE' && (l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return cc ? (
+              <div><div className="text-xs text-gray-600 mb-1">リフト配置の寄せ方</div>
+                <Seg value={cfg.liftAlign || 'bs'} onChange={v => set('liftAlign', v)} options={[{ v: 'bs', label: 'BS寄せ（初期）' }, { v: 'center', label: 'BS〜HL中央' }, { v: 'hlSync', label: 'HL測定位置一致' }]} />
+                <p className="text-[11px] text-gray-400 mt-1">{{ bs: 'BS前端＋上の距離まで最大車両の検車時後輪芯を寄せる（初期値）', center: 'BS終端とHL始端の中点にリフト中心を合わせる（実CADに近い）', hlSync: '検車時の車両先端（リフト中心＋WB/2＋FOH）をHL受光部−測定距離に合わせる' }[cfg.liftAlign || 'bs']}。必要奥行きは変えない範囲で調整（範囲外は端に寄せる）。</p>
+              </div>) : null; })()}
+            {(() => { const l = lifts.find(x => x.id === cfg.liftId); const dOn = l && l.id !== 'NONE' && !(l.centerCheck !== undefined ? !!l.centerCheck : l.model !== 'MUS40UL'); return dOn ? (
+              <div>
+                <NumField label="ドライブオン式リフトの前後余裕" value={cfg.driveOnMargin} onChange={v => set('driveOnMargin', v)} step={50} hint="目安 300〜500" />
+                <p className="text-[11px] text-gray-400 mt-1">リフト前後（BS–リフト・リフト–HL等）の最小離隔に「その他の機器間」の代わりに適用。リフトが車長より長いときは自動でBS側が入口側へ押し出される。</p>
+              </div>) : null; })()}
+            {cfg.mode === 'piston' && <NumField label="奥壁〜HL芯（HL最後尾・回り込み）" value={cfg.hlWallDist} onChange={v => set('hlWallDist', v)} step={50} hint="目安 800〜1,250" />}
+            {cfg.ffOn && <>
+              <NumField label="BS芯〜FF前端の距離" value={cfg.ffDist} onChange={v => set('ffDist', v)} hint="仕様図 AOA425-01" />
+              <p className="text-[11px] text-gray-500 -mt-1">（＝FF芯〜BS芯 {Math.round(Number(cfg.ffDist || 0) + master.FF.length / 2).toLocaleString()} mm）</p>
+              <div className="flex flex-wrap gap-1.5 -mt-1">
+                {[[1610, '1,610：仕様図AOA425-01'], [1580, '1,580：CAD実績（680+900）']].map(([v, lb]) => (
+                  <button key={v} onClick={() => set('ffDist', v)} className={`text-xs rounded border px-2.5 py-1.5 ${Number(cfg.ffDist) === v ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>{lb}</button>
+                ))}
+              </div>
+              <Seg value={cfg.ffMode || 'fixed'} onChange={v => set('ffMode', v)} options={[{ v: 'fixed', label: `固定（${Number(cfg.ffDist || 0).toLocaleString()}mmちょうど）` }, { v: 'min', label: '以上（下限のみ）' }]} />
+              {(cfg.ffMode || 'fixed') === 'fixed' && <NumField label="固定時の許容誤差（±）" value={cfg.ffTol} onChange={v => set('ffTol', v)} step={5} hint="初期 0" />}
+            </>}
+          </Fold>
+          <Fold title="図面・寸法表示" summary={`${(cfg.dimStyle || 'center') === 'center' ? '芯々' : '縁間'}・丸め${Number(cfg.centerSnap) ? cfg.centerSnap + 'mm' : 'なし'}`}>
+            <div><div className="text-xs text-gray-600 mb-1">主寸法線</div>
+              <Seg value={cfg.dimStyle || 'center'} onChange={v => set('dimStyle', v)} options={[{ v: 'center', label: '芯々（CAD標準）' }, { v: 'edge', label: '縁間' }]} />
+            </div>
+            <div><div className="text-xs text-gray-600 mb-1">芯座標の丸め（{cfg.mode === 'piston' ? '奥壁基準' : '入口基準'}）</div>
+              <Seg value={Number(cfg.centerSnap) || 0} onChange={v => set('centerSnap', v)} options={[{ v: 0, label: 'なし' }, { v: 5, label: '5mm' }, { v: 10, label: '10mm' }, { v: 50, label: '50mm' }]} />
+              <p className="text-[11px] text-gray-400 mt-1">干渉なし・隣接ルール維持・延長を増やさない範囲で各機器芯を丸め（FF固定時はBSと一体移動）。丸められない案は厳密値のまま注記。逆算モードは厳密値。</p>
+            </div>
+          </Fold>
           <Fold title="車両マージン・離隔バッファ" summary={`マージン${cfg.margin ? '+' + cfg.margin : '0'}／バッファ${cfg.buffer}`}>
             <div><div className="text-xs text-gray-600 mb-1">将来・他社車マージン（WB・FOHに加算）</div>
               <Seg value={cfg.margin} onChange={v => set('margin', v)} options={[0, 100, 200, 300].map(v => ({ v, label: v ? `+${v}` : '0' }))} />
@@ -849,93 +943,99 @@ function App() {
           <Fold title="実機寸法マスタ（編集）" summary="機器・リフト・車両">
             <MasterEditor master={master} setMaster={setMaster} lifts={lifts} setLifts={setLifts} cats={cats} setCats={setCats} onReset={reset} />
           </Fold>
-          <div className="md:hidden sticky bottom-0 bg-white/95 backdrop-blur border-t border-gray-200 p-3">
-            <button onClick={() => { setMobileTab('result'); window.scrollTo(0, 0); }} className="w-full rounded-lg bg-gray-800 text-white py-3 text-sm font-semibold">
-              結果・図面を見る{!an.error && `（成立 ${okCount} 案）`}
-            </button>
-          </div>
-          <div className="h-4 md:h-6" />
-        </aside>
+    </>
+  );
+  const okCount = an.error ? 0 : okList.length;
+  const vp = useViewport();
+  const isDesk = vp.w >= 768;                       // サイドバー常時表示
+  const isLand = vp.w > vp.h && vp.h < 560;         // 横長スマホ（横向き）
+  const autoVertical = vp.w < 640 && vp.h > vp.w;   // 縦長スマホ → 図面を縦置き
+  const sel = picks.find(p => p.r.key === selKey) || picks[0];
+  const go = tab => { setMobileTab(tab); window.scrollTo(0, 0); };
+  const showPlan = k => { if (!basePicks.some(p => p.r.key === k) && !(royalR && royalR.key === k) && !pinned.includes(k)) setPinned(ps => ps.concat([k])); setSelKey(k); go('result'); };
+  const summaryLine = `${isRev ? '逆算' : `${fmtM(cfg.D, 1)}×${fmtM(cfg.W, 1)}m`}・${cfg.mode === 'piston' ? 'ピストン' : '通り抜け'}・${cfg.liftId === 'NONE' ? '検車なし' : (lifts.find(l => l.id === cfg.liftId) || {}).model || cfg.liftId}${cfg.ffOn ? '・FF' : ''}・${cfg.selectedCats.length}車種`;
 
-        <main className={`${mobileTab === 'result' ? 'block' : 'hidden'} md:block flex-1 min-w-0 p-3 sm:p-4 lg:p-6 space-y-4 transition-opacity ${stale ? 'opacity-60' : ''}`}>
-          <button onClick={() => { setMobileTab('settings'); window.scrollTo(0, 0); }} className="md:hidden w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-left text-xs text-gray-600 flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">{isRev ? '逆算モード' : `${fmtM(cfg.D)}×${fmtM(cfg.W)}m`}・{cfg.mode === 'piston' ? 'ピストン' : '通り抜け'}・{cfg.liftId === 'NONE' ? '検車なし' : cfg.liftId}{cfg.ffOn ? '・FF' : ''}・車両{cfg.selectedCats.length}種{isRev ? '' : `・延長許容${fmtM(cfg.maxExt, 1)}m`}</span>
-            <span className="shrink-0 font-semibold text-gray-800">条件変更 ›</span>
-          </button>
-          {an.error ? (
-            <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">{an.error}</div>
-          ) : an.results.length === 0 ? (
-            <div className="rounded-xl border border-red-200 bg-white p-6 sm:p-8 space-y-2">
-              <div className="text-base font-bold text-red-700">条件を満たす並び順がありません（制約が矛盾しています）</div>
-              <p className="text-sm text-gray-600">選択中の機器構成では、どの並び順も制約を同時に満たせません。次の設定を見直してください。</p>
-              <ul className="text-xs text-gray-500 list-disc pl-5 space-y-0.5">
-                <li>SS–BS 連続配置時の最小離隔と「SS–BSの狭い隙間」の閾値（閾値は最小離隔より大きくする）</li>
-                <li>BS芯〜FF前端の距離（FFの長さ＋最小離隔＋BS測定点より大きくする）／固定・下限の切替</li>
-                <li>BS→リフト時の後輪芯距離、HL測定時のBS跨ぎ禁止 などの詳細設定</li>
-              </ul>
-            </div>
-          ) : (
-            <>
-              {isRev && an.results.length > 0 && (() => {
-                const b = an.results[0];
-                return (
-                  <div className="rounded-xl border-2 border-gray-800 bg-white px-4 sm:px-6 py-4 space-y-3">
-                    <div className="text-xs font-bold tracking-wider text-gray-500">必要最小の箱（建屋）寸法 ── 水平土間延長 0mm・機器も測定車両の車輪も建屋内{an.hard ? '・車体全体もシャッター内' : ''}</div>
-                    <div className="text-2xl sm:text-3xl font-bold tabular-nums">奥行き {(Math.ceil(b.D / 100) / 10).toFixed(1)} m <span className="text-gray-400 font-normal">×</span> 幅 {(Math.ceil(b.W / 100) / 10).toFixed(1)} m</div>
-                    <div className="text-xs text-gray-500 tabular-nums">（{b.D.toLocaleString()} × {b.W.toLocaleString()} mm）最小となる並び順：{b.order.map(id => eqLabel(id, an.defs)).join(' → ')}{!b.ok && <span className="text-red-600 ml-2">※成立条件を満たす案がありません</span>}</div>
-                    <div className="grid sm:grid-cols-3 gap-2 text-xs">
-                      <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2"><div className="text-gray-500">{cfg.mode === 'through' ? '車体全体（前後端）までシャッター内に収める場合' : '車体（後端）までシャッター内に収める場合'}{an.hard ? '（＝採用値）' : ''}</div><div className="text-base font-bold tabular-nums">奥行き {fmtM(b.dBody, 2)} m</div></div>
-                      <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2"><div className="text-amber-700">機器本体のみ建屋内（参考・{cfg.mode === 'through' ? 'シャッター開放' : '入口シャッター開放'}）</div><div className="text-base font-bold tabular-nums">奥行き {fmtM(b.dEq, 2)} m <span className="text-xs font-normal text-amber-700">＋{cfg.mode === 'through' ? '前後合計の水平土間' : '入口側水平土間'} {fmtM(Math.max(0, b.levelD - b.dEq), 2)} m</span></div></div>
-                      <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2"><div className="text-gray-500">推奨最小幅の内訳</div><div className="text-base font-bold tabular-nums">{an.baseW.toLocaleString()} ＋ {an.aisle}×2 = {an.minW.toLocaleString()} mm</div></div>
-                    </div>
-                    <button onClick={() => applyToVerify(b)} className="w-full sm:w-auto rounded-md bg-gray-800 text-white text-sm px-4 py-2">この寸法で検証モードへ反映</button>
-                  </div>
-                );
-              })()}
-              <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                {isRev ? <span className="font-semibold text-gray-700">逆算モード</span> : <span>建屋 <b className="tabular-nums">{fmtM(cfg.D)} × {fmtM(cfg.W)} m</b></span>}
-                <span>探索した並び順 <b className="tabular-nums">{an.results.length}</b> 通り</span>
-                <span>最短必要奥行き <b className="tabular-nums">{fmtM(Math.min(...an.results.map(r => r.total)))} m</b></span>
-                <span>最大機器幅 <b className={`tabular-nums ${an.widthOk ? '' : 'text-red-600'}`}>{an.maxWidth.toLocaleString()} mm</b>{!an.widthOk && <span className="text-red-600">（有効幅超過）</span>}</span>
-                {loadIssues.length > 0 && <span className="text-red-600">輪荷重 {env.load}kg が {loadIssues.map(l => l.k).join('・')} の許容を超過</span>}
-                <span>成立案（OK・警告） <b className="tabular-nums">{okList.length}</b> 通り</span>
-                <label className="ml-auto flex items-center gap-1.5 cursor-pointer select-none"><input type="checkbox" className="h-4 w-4 accent-gray-800" checked={okOnly} onChange={e => set('okOnly', e.target.checked)} />成立する案（OK）のみ表示</label>
-              </div>
-              <div className="grid gap-4 2xl:grid-cols-2">
-                {picks.map(p => <PlanCard key={p.r.key} pick={p} an={an} cfg={cardCfg(p.r)} rank={an.results.indexOf(p.r) + 1} loadIssues={loadIssues} onApply={applyToVerify} royalR={royalR} />)}
-              </div>
-              {okOnly && okList.length === 0 && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">成立する案（OK）がありません。条件を見直してください（下はNG理由の一覧）。</div>}
-              <div className="rounded-xl border border-gray-200 bg-white">
-                <button onClick={() => setShowAll(!showAll)} className="w-full px-4 py-3 text-left text-sm font-semibold flex justify-between">
-                  <span>全順列ランキング（「図面を見る」で任意の並び順をカード追加）（{okOnly ? `成立 ${okList.length} / ` : ''}{an.results.length}通り）</span><span className="text-gray-400">{showAll ? '▲' : '▼'}</span>
-                </button>
-                {showAll && (
-                  <div className="overflow-x-auto border-t border-gray-100">
-                    <table className="w-full text-sm">
-                      <thead className="bg-gray-50 text-xs text-gray-500"><tr>
-                        <th className="px-3 py-2 text-left">順位</th><th className="px-3 py-2 text-left">並び順（入口→）</th><th className="px-3 py-2 text-right">必要奥行き</th><th className="px-3 py-2 text-right">{isRev ? '機器のみ' : '土間延長'}</th><th className="px-3 py-2 text-right">{isRev ? '車体込み' : '面積'}</th><th className="px-3 py-2 text-center">収容</th><th className="px-3 py-2 text-center">判定</th><th className="px-3 py-2 text-center">図面</th>
-                      </tr></thead>
-                      <tbody>
-                        {tableRows.map(r => { const i = an.results.indexOf(r); return (
-                          <tr key={r.key} className={`border-t border-gray-100 ${r.key === an.royal ? 'bg-gray-50 font-semibold' : ''}`}>
-                            <td className="px-3 py-1.5 tabular-nums text-gray-400">{i + 1}</td>
-                            <td className="px-3 py-1.5">{r.order.map(id => eqLabel(id, an.defs)).join(' → ')}{r.key === an.royal && <span className="ml-2 text-xs text-gray-500">現場定石</span>}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums">{fmtM(isRev ? r.D : r.total)} m</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums">{isRev ? `${fmtM(r.dEq)} m` : (r.ext > 0 ? `+${fmtM(r.ext, 1)} m` : '—')}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums">{isRev ? `${fmtM(r.dBody)} m` : (r.ext > 0 ? `${r.area.toFixed(1)} ㎡` : '—')}</td>
-                            <td className="px-3 py-1.5 text-center whitespace-nowrap"><TierBadge r={r} /></td>
-                            <td className="px-3 py-1.5 text-center">{(() => { const okk = r.ok && !loadIssues.length; const lb = !okk ? 'NG' : r.warn ? '警告' : 'OK'; return <span className={`text-xs font-bold ${!okk ? 'text-red-600' : r.warn ? 'text-amber-600' : 'text-emerald-600'}`}>{lb}{!r.fitOk ? '（収容不可）' : ''}{r.body.hlFlag ? '・HL' : ''}</span>; })()}</td>
-                            <td className="px-3 py-1.5 text-center">{basePicks.some(p => p.r.key === r.key) ? <span className="text-xs text-gray-400">表示中</span> : (
-                              <button onClick={() => togglePin(r.key)} className={`text-xs rounded border px-2.5 py-1 ${pinned.includes(r.key) ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>{pinned.includes(r.key) ? '表示中 ✕' : '図面を見る'}</button>
-                            )}</td>
-                          </tr>
-                        ); })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-              <details className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-600 leading-relaxed">
+  const statusBar = !an.error && an.results.length > 0 && (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+      <span>並び順 <b className="tabular-nums text-gray-900">{an.results.length}</b> 通りを探索</span>
+      <span className={okList.length ? 'text-emerald-700' : 'text-red-600'}>成立 <b className="tabular-nums">{okList.length}</b> 通り</span>
+      <span>最短 <b className="tabular-nums text-gray-900">{fmtM(Math.min(...an.results.map(r => r.total)))} m</b></span>
+      {!an.widthOk && <span className="text-red-600">最大機器幅 {an.maxWidth.toLocaleString()}mm が有効幅超過</span>}
+      {loadIssues.length > 0 && <span className="text-red-600">輪荷重 {env.load}kg が {loadIssues.map(l => l.k).join('・')} の許容超過</span>}
+      <label className="ml-auto flex items-center gap-1.5 cursor-pointer select-none"><input type="checkbox" className="h-4 w-4 accent-gray-800" checked={okOnly} onChange={e => set('okOnly', e.target.checked)} />成立案のみ</label>
+    </div>
+  );
+
+  const revCard = isRev && an.results.length > 0 && (() => {
+    const b = an.results[0];
+    return (
+      <div className="rounded-2xl border-2 border-gray-800 bg-white px-4 sm:px-6 py-4 space-y-3">
+        <div className="text-xs font-bold text-gray-500">必要最小の箱（建屋）寸法 ── 土間延長 0・機器と車輪が建屋内{an.hard ? '・車体全体もシャッター内' : ''}</div>
+        <div className="text-2xl sm:text-3xl font-bold tabular-nums">奥行き {(Math.ceil(b.D / 100) / 10).toFixed(1)} m <span className="text-gray-400 font-normal">×</span> 幅 {(Math.ceil(b.W / 100) / 10).toFixed(1)} m</div>
+        <div className="text-xs text-gray-500 tabular-nums">（{b.D.toLocaleString()} × {b.W.toLocaleString()} mm）並び順：{b.order.map(id => eqLabel(id, an.defs)).join(' → ')}{!b.ok && <span className="text-red-600 ml-2">※成立条件を満たす案がありません</span>}</div>
+        <div className="grid sm:grid-cols-3 gap-2 text-xs">
+          <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2"><div className="text-gray-500">{cfg.mode === 'through' ? '車体全体（前後端）までシャッター内' : '車体（後端）までシャッター内'}{an.hard ? '（＝採用値）' : ''}</div><div className="text-base font-bold tabular-nums">奥行き {fmtM(b.dBody, 2)} m</div></div>
+          <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2"><div className="text-amber-700">機器本体のみ建屋内（参考・シャッター開放）</div><div className="text-base font-bold tabular-nums">奥行き {fmtM(b.dEq, 2)} m <span className="text-xs font-normal text-amber-700">＋{cfg.mode === 'through' ? '前後合計の水平土間' : '入口側水平土間'} {fmtM(Math.max(0, b.levelD - b.dEq), 2)} m</span></div></div>
+          <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2"><div className="text-gray-500">推奨最小幅の内訳</div><div className="text-base font-bold tabular-nums">{an.baseW.toLocaleString()} ＋ {an.aisle}×2 = {an.minW.toLocaleString()} mm</div></div>
+        </div>
+        <button onClick={() => applyToVerify(b)} className="w-full sm:w-auto rounded-lg bg-gray-800 text-white text-sm px-4 py-2.5">この寸法で検証モードへ</button>
+      </div>
+    );
+  })();
+
+  const rankingTable = !an.error && an.results.length > 0 && (
+    <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden">
+      <div className="px-4 py-3 flex items-center gap-2 border-b border-gray-100">
+        <span className="text-sm font-semibold">全順列ランキング</span>
+        <span className="text-xs text-gray-400">（{okOnly ? `成立 ${okList.length} / ` : ''}{an.results.length}通り）</span>
+        <span className="ml-auto text-[11px] text-gray-400">行をタップで図面表示</span>
+      </div>
+      <ul className="divide-y divide-gray-100">
+        {tableRows.map(r => { const i = an.results.indexOf(r); const okk = r.ok && !loadIssues.length; const cur = sel && sel.r.key === r.key; return (
+          <li key={r.key}>
+            <button onClick={() => showPlan(r.key)} className={`w-full text-left px-4 py-2.5 flex items-center gap-3 ${cur ? 'bg-gray-100' : 'hover:bg-gray-50'}`}>
+              <span className="w-6 text-xs text-gray-400 tabular-nums">{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap gap-0.5">{r.order.map(id => <span key={id} className={`rounded border px-1 text-[10px] font-bold leading-4 ${EQ_STYLE[id].chip}`}>{eqLabel(id, an.defs)}</span>)}{r.key === an.royal && <span className="text-[10px] text-gray-500 ml-1">現場定石</span>}</span>
+                <span className="block mt-0.5 text-[11px] text-gray-500 tabular-nums">{isRev ? `機器のみ ${fmtM(r.dEq)}m・車体込み ${fmtM(r.dBody)}m` : (r.ext > 0 ? `延長 +${fmtM(r.ext, 1)}m・約${r.area.toFixed(1)}㎡` : '延長なし')}{!isRev && <span className="ml-1.5"><TierBadge r={r} /></span>}</span>
+              </span>
+              <span className="text-right shrink-0">
+                <span className="block text-sm font-bold tabular-nums">{fmtM(isRev ? r.D : r.total)}<span className="text-[11px] font-normal text-gray-500">m</span></span>
+                <span className={`block text-[11px] font-bold ${!okk ? 'text-red-600' : r.warn ? 'text-amber-600' : 'text-emerald-600'}`}>{!okk ? 'NG' : r.warn ? '警告' : 'OK'}{r.body.hlFlag ? '・HL' : ''}</span>
+              </span>
+              <span className="text-gray-300">›</span>
+            </button>
+          </li>
+        ); })}
+      </ul>
+    </div>
+  );
+
+  const results = an.error ? (
+    <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center text-gray-500">{an.error}</div>
+  ) : an.results.length === 0 ? (
+    <div className="rounded-2xl border border-red-200 bg-white p-6 space-y-2">
+      <div className="text-base font-bold text-red-700">条件を満たす並び順がありません（制約が矛盾しています）</div>
+      <p className="text-sm text-gray-600">選択中の機器構成では、どの並び順も制約を同時に満たせません。「機器の離隔・寸法」などを見直してください。</p>
+      <ul className="text-xs text-gray-500 list-disc pl-5 space-y-0.5">
+        <li>SS–BS 連続配置時の最小離隔と「SS–BSの狭い隙間」の閾値（閾値は最小離隔より大きくする）</li>
+        <li>BS芯〜FF前端の距離（FFの長さ＋最小離隔＋BS測定点より大きくする）／固定・下限の切替</li>
+        <li>BS→リフト時の後輪芯距離、HL測定時のBS跨ぎ禁止 などの詳細設定</li>
+      </ul>
+    </div>
+  ) : (
+    <>
+      {revCard}
+      {statusBar}
+      {okOnly && okList.length === 0 && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">成立する案がありません。条件を見直してください（下はNG理由）。</div>}
+      <PlanPicker picks={picks} selKey={sel && sel.r.key} onSelect={setSelKey} an={an} isOk={isOk} />
+      {sel && <PlanDetail key={sel.r.key} pick={sel} an={an} cfg={cardCfg(sel.r)} rank={an.results.indexOf(sel.r) + 1} loadIssues={loadIssues} onApply={applyToVerify} royalR={royalR} orient={orient} setOrient={setOrient} autoVertical={autoVertical} />}
+      {sel && pinned.includes(sel.r.key) && <button onClick={() => { togglePin(sel.r.key); setSelKey(''); }} className="text-xs text-gray-500 underline">この指定案を候補から外す</button>}
+    </>
+  );
+
+  const logicNotes = (
+              <details className="rounded-2xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-600 leading-relaxed">
                 <summary className="cursor-pointer text-sm font-semibold text-gray-700">計算ロジックと前提</summary>
                 <ul className="list-disc pl-5 mt-2 space-y-1">
                   <li>計算エンジン：並び順ごとに、機器始端・near・far を変数とする差分制約（x_v − x_u ≦ w）を1か所（buildOrderConstraints）で定義し、ソルバー・干渉検算・配置根拠が同じ定義を参照する。離隔・FF–BS寸法・BS→リフト・SS–BS隙間・HL跨ぎ禁止・水平範囲・奥壁〜HL芯・車両先端は確定制約、非測定輪の禁止ゾーン回避（左右どちらに逃げるか）は選言制約として扱う。Floyd–Warshall型の最短路行列を増分更新し、選言を単位伝播で確定させながら枝刈りDFSで全組合せを厳密に探索して、必要水平範囲が最小の配置を求める（10mm刻みの走査・候補数の打切りなし。探索ノード数は安全弁 20,000 で上限）。最小値を固定したうえで、HL奥寄せ → リフトのBS寄せ → SS–BSの開き抑制の順に座標を決める。</li>
@@ -970,13 +1070,45 @@ function App() {
                   <li>本ツールは一次検討用の概算です。最終寸法はCAD図面・メーカー据付要領で確認してください。</li>
                 </ul>
               </details>
-            </>
-          )}
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-100 text-gray-800">
+      <header className={`print:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-gray-200 px-3 sm:px-5 ${isLand ? 'py-1.5' : 'py-2.5'} flex items-center gap-3`}>
+        <div className={`${isLand ? 'h-7 w-7' : 'h-8 w-8'} shrink-0 rounded-lg bg-gray-800 text-white grid place-items-center text-sm font-bold`}>車</div>
+        <div className="min-w-0">
+          <h1 className="text-sm sm:text-base font-bold leading-tight truncate">車検ライン 機器配置シミュレーター</h1>
+          {!isLand && <p className="text-[11px] text-gray-500 truncate">{isDesk ? '有効寸法と対象車両から全順列を探索し、配置案と水平土間延長を比較' : summaryLine}</p>}
+        </div>
+        {!isDesk && mobileTab === 'result' && <button onClick={() => go('settings')} className="ml-auto shrink-0 text-xs rounded-full border border-gray-300 px-3 py-1.5">条件を変更</button>}
+        {isDesk && <button onClick={() => window.print()} className="ml-auto shrink-0 text-xs rounded-full border border-gray-300 px-3 py-1.5 hover:bg-gray-50">印刷</button>}
+      </header>
+      <div className="md:flex">
+        <aside className={`${mobileTab === 'settings' ? 'block' : 'hidden'} md:block ${isLand ? 'md:w-64' : 'md:w-72 lg:w-80'} md:shrink-0 bg-white border-r border-gray-200 md:sticky md:overflow-y-auto print:hidden`}
+          style={isDesk ? { top: isLand ? 41 : 57, height: `calc(100vh - ${isLand ? 41 : 57}px)` } : undefined}>
+          {settingsPanel}
+          <div className="h-24 md:h-6" />
+        </aside>
+        <main className={`${mobileTab !== 'settings' ? 'block' : 'hidden'} md:block flex-1 min-w-0 p-3 sm:p-4 lg:p-6 space-y-3 transition-opacity ${stale ? 'opacity-60' : ''} ${isDesk ? '' : 'pb-24'}`}>
+          {(isDesk || mobileTab === 'result') && results}
+          {(isDesk || mobileTab === 'list') && rankingTable}
+          {(isDesk || mobileTab === 'list') && logicNotes}
         </main>
       </div>
+      {!isDesk && (
+        <nav className="print:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-3" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          {[['settings', '条件', '⚙'], ['result', '結果・図面', '▦'], ['list', '全案一覧', '☰']].map(([k, lb, ic]) => (
+            <button key={k} onClick={() => go(k)} className={`py-2 flex flex-col items-center gap-0.5 text-[11px] font-semibold ${mobileTab === k ? 'text-gray-900' : 'text-gray-400'}`}>
+              <span className="text-lg leading-none">{ic}</span>
+              <span className="flex items-center gap-1">{lb}{k === 'result' && !an.error && <span className={`rounded-full px-1.5 text-[10px] ${okCount ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{okCount}</span>}</span>
+            </button>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }
+
 
 (() => { const el = document.getElementById('root'); el.setAttribute('data-ok', '1'); ReactDOM.createRoot(el).render(<App />); })();
 
