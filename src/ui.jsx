@@ -726,7 +726,7 @@ function MasterEditor({ master, setMaster, lifts, setLifts, cats, setCats, onRes
 }
 
 // ---------- アプリ ----------
-function App() {
+function App({ line, setLine }) {
   const stored = loadStore();
   const [cfg, setCfg] = useState(() => {
     if (!stored) return DEFAULT_CFG;
@@ -1074,14 +1074,15 @@ function App() {
 
   return (
     <div className="min-h-screen bg-gray-100 text-gray-800">
-      <header className={`print:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-gray-200 px-3 sm:px-5 ${isLand ? 'py-1.5' : 'py-2.5'} flex items-center gap-3`}>
+      <header className={`print:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-gray-200 px-3 sm:px-5 ${isLand ? 'py-1.5' : 'py-2.5'} flex items-center gap-2 sm:gap-3`}>
         <div className={`${isLand ? 'h-7 w-7' : 'h-8 w-8'} shrink-0 rounded-lg bg-gray-800 text-white grid place-items-center text-sm font-bold`}>車</div>
         <div className="min-w-0">
           <h1 className="text-sm sm:text-base font-bold leading-tight truncate">車検ライン 機器配置シミュレーター</h1>
           {!isLand && <p className="text-[11px] text-gray-500 truncate">{isDesk ? '有効寸法と対象車両から全順列を探索し、配置案と水平土間延長を比較' : summaryLine}</p>}
         </div>
-        {!isDesk && mobileTab === 'result' && <button onClick={() => go('settings')} className="ml-auto shrink-0 text-xs rounded-full border border-gray-300 px-3 py-1.5">条件を変更</button>}
-        {isDesk && <button onClick={() => window.print()} className="ml-auto shrink-0 text-xs rounded-full border border-gray-300 px-3 py-1.5 hover:bg-gray-50">印刷</button>}
+        <div className="ml-auto" />
+        {setLine && <LineSwitch line={line} setLine={setLine} compact={!isDesk} />}
+        {isDesk && <button onClick={() => window.print()} className="shrink-0 text-xs rounded-full border border-gray-300 px-3 py-1.5 hover:bg-gray-50">印刷</button>}
       </header>
       <div className="md:flex">
         <aside className={`${mobileTab === 'settings' ? 'block' : 'hidden'} md:block ${isLand ? 'md:w-64' : 'md:w-72 lg:w-80'} md:shrink-0 bg-white border-r border-gray-200 md:sticky md:overflow-y-auto print:hidden`}
@@ -1110,7 +1111,7 @@ function App() {
 }
 
 
-(() => { const el = document.getElementById('root'); el.setAttribute('data-ok', '1'); ReactDOM.createRoot(el).render(<App />); })();
+(() => { const el = document.getElementById('root'); el.setAttribute('data-ok', '1'); ReactDOM.createRoot(el).render(<Root />); })();
 
 // 自動検算テスト：ブラウザのコンソールで window.__runSelfTest() を実行
 window.__runSelfTest = () => {
